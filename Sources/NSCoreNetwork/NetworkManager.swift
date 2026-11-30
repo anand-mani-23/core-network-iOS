@@ -25,13 +25,37 @@ public struct APIResponseWrapper<T: Decodable & Sendable>: Decodable, Sendable {
     }
 }
 
-public enum APIError: Error, Sendable {
+public enum APIError: Error, Sendable, LocalizedError {
+
     case invalidURL(path: String)
     case invalidResponse
     case httpError(statusCode: Int, data: Data)
     case noData
     case decodingFailed(Error)
     case unauthorized
+
+    public var errorDescription: String? {
+        switch self {
+
+        case .invalidURL(let path):
+            return "Invalid URL: \(path)"
+
+        case .invalidResponse:
+            return "Invalid server response."
+
+        case .httpError(let statusCode, _):
+            return "HTTP error: \(statusCode)"
+
+        case .noData:
+            return "No data received from server."
+
+        case .decodingFailed(let error):
+            return "Failed to decode response: \(error.localizedDescription)"
+
+        case .unauthorized:
+            return "Unauthorized request. Please login again."
+        }
+    }
 }
 
 // MARK: - Networking Protocols
@@ -77,6 +101,7 @@ public final class APIClient: APIClientProtocol, Sendable {
 
                 continuation.resume(returning: (data, response))
             }
+            print(request.url)
             task.resume()
         }
     }
