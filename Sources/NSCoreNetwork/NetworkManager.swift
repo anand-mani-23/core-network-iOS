@@ -61,13 +61,13 @@ public enum APIError: Error, Sendable, LocalizedError {
 // MARK: - Networking Protocols
 
 public protocol APIClientProtocol: Sendable {
-    func execute(path: String) async throws -> Data
-    func execute<T: Decodable & Sendable>(path: String, as type: T.Type) async throws -> T
+    func execute(url: URL) async throws -> Data
+    func execute<T: Decodable & Sendable>(url: URL, as type: T.Type) async throws -> T
 }
 
 public protocol NetworkManaging: Sendable {
-    func fetchData(path: String) async throws -> Data
-    func fetch<T: Decodable & Sendable>(path: String, as type: T.Type) async throws -> T
+    func fetchData(url: URL) async throws -> Data
+    func fetch<T: Decodable & Sendable>(url: URL, as type: T.Type) async throws -> T
 }
 
 // MARK: - Concrete Transport Client
@@ -101,23 +101,11 @@ public final class APIClient: APIClientProtocol, Sendable {
 
                 continuation.resume(returning: (data, response))
             }
-            print(request.url)
             task.resume()
         }
     }
 
-    public func execute(path: String) async throws -> Data {
-        let url: URL
-        if path.hasPrefix("http") {
-            guard let fullURL = URL(string: path) else {
-                throw APIError.invalidURL(path: path)
-            }
-            url = fullURL
-        } else {
-            let cleanPath = path.hasPrefix("/") ? path : "/\(path)"
-            url = baseURL.appendingPathComponent(cleanPath)
-        }
-
+    public func execute(url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 30
@@ -143,8 +131,8 @@ public final class APIClient: APIClientProtocol, Sendable {
         }
     }
 
-    public func execute<T: Decodable & Sendable>(path: String, as type: T.Type) async throws -> T {
-        let data = try await execute(path: path)
+    public func execute<T: Decodable & Sendable>(url: URL, as type: T.Type) async throws -> T {
+        let data = try await execute(url: url)
         do {
             let decoder = JSONDecoder()
             return try decoder.decode(T.self, from: data)
@@ -163,13 +151,13 @@ public final class NetworkManager: NetworkManaging, Sendable {
         self.apiClient = apiClient
     }
 
-    public func fetchData(path: String) async throws -> Data {
-        try await apiClient.execute(path: path)
+    public func fetchData(url: URL) async throws -> Data {
+        try await apiClient.execute(url: url)
     }
 
-    public func fetch<T: Decodable & Sendable>(path: String, as type: T.Type) async throws -> T {
+    public func fetch<T: Decodable & Sendable>(url: URL, as type: T.Type) async throws -> T {
         do {
-            return try await apiClient.execute(path: path, as: type)
+            return try await apiClient.execute(url: url, as: type)
         } catch let error as APIError {
             throw error
         } catch {
