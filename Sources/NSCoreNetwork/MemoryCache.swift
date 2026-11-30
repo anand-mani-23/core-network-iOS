@@ -7,88 +7,109 @@
 
 import Foundation
 
+// MARK: - Protocol
 public protocol MemoryCaching: Sendable {
-
-    func value(forKey key: String) -> Data?
-
-    func setValue(
-        _ value: Data,
-        forKey key: String
-    )
+    func value<T>(forKey key: String) -> T?
+    func setValue<T>(_ value: T, forKey key: String)
+    func setValue<T>(_ value: T, forKey key: String, ttl: TimeInterval?)
 
     func removeValue(forKey key: String)
+    func removeAll()
 }
 
+// MARK: - Entry that holds Any type + expiry
 private final class MemoryCacheEntry: NSObject {
-
-    let data: NSData
+    let value: Any
     let expirationDate: Date
-
-    init(data: Data, ttl: TimeInterval) {
-        self.data = data as NSData
+    
+    init(value: Any, ttl: TimeInterval) {
+        self.value = value
         self.expirationDate = Date().addingTimeInterval(ttl)
     }
-
+    
     var isExpired: Bool {
         Date() >= expirationDate
     }
 }
 
+// MARK: - Thread-safe Sendable Cache
 public final class MemoryCache: MemoryCaching, @unchecked Sendable {
 
     private let cache = NSCache<NSString, MemoryCacheEntry>()
-    private let ttl: TimeInterval
+    private let defaultTTL: TimeInterval
+    private let lock = NSLock()
 
     public init(
         ttl: TimeInterval = 300,
         countLimit: Int = 100,
         totalCostLimit: Int = 0
     ) {
-        self.ttl = max(0, ttl)
+        self.defaultTTL = max(0, ttl)
         cache.countLimit = countLimit
         cache.totalCostLimit = totalCostLimit
     }
 
-    public func value(forKey key: String) -> Data? {
+    // MARK: Generic SET
+    public func setValue<T>(_ value: T, forKey key: String) {
+        setValue(value, forKey: key, ttl: nil)
+    }
 
-        let cacheKey = key as NSString
-        guard let entry = cache.object(forKey: cacheKey) else {
-            return nil
+    public func setValue<T>(_ value: T, forKey key: String, ttl: TimeInterval?) {
+        let effectiveTTL = ttl ?? defaultTTL
+        guard effectiveTTL > 0 else { return }
+
+        let entry = MemoryCacheEntry(value: value, ttl: effectiveTTL)
+
+        let cost: Int
+        if let data = value as? Data {
+            cost = data.count
+        } else if let nsData = value as? NSData {
+            cost = nsData.length
+        } else {
+            cost = 1
         }
+        
+        cache.setObject(entry, forKey: key as NSString, cost: cost)
+    }
 
+    // MARK: Generic GET
+    public func value<T>(forKey key: String) -> T? {
+        let nsKey = key as NSString
+        guard let entry = cache.object(forKey: nsKey) else { return nil }
+        
         guard !entry.isExpired else {
-            cache.removeObject(forKey: cacheKey)
+            lock.lock()
+            cache.removeObject(forKey: nsKey)
+            lock.unlock()
             return nil
         }
-
-        return entry.data as Data
-    }
-
-    public func setValue(
-        _ value: Data,
-        forKey key: String
-    ) {
-        guard ttl > 0 else {
-            return
+        
+        if let typed = entry.value as? T {
+            return typed
         }
-
-        let entry = MemoryCacheEntry(
-            data: value,
-            ttl: ttl
-        )
-
-        cache.setObject(
-            entry,
-            forKey: key as NSString,
-            cost: value.count
-        )
+        
+        return nil
     }
 
+    // MARK: Remove
     public func removeValue(forKey key: String) {
         cache.removeObject(forKey: key as NSString)
     }
 
     public func removeAll() {
         cache.removeAllObjects()
+    }
+}
+
+// MARK: - Optional Sugar for Codable auto-decode if you saved Data
+public extension MemoryCaching {
+    func decodedValue<T: Decodable>(forKey key: String, as type: T.Type) -> T? {
+        guard let data: Data = value(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+    
+    func setCodable<T: Encodable>(_ value: T, forKey key: String) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        setValue(data, forKey: key)
     }
 }
